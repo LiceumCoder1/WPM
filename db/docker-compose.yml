@@ -1,0 +1,55 @@
+# ============================================================================
+# WPM. Путеводитель по Москве — БД одной командой:
+#   docker compose up -d
+#
+# db      — PostgreSQL 16 с персистентным томом и healthcheck.
+# init-db — одноразовый контейнер: ждёт healthy-статус db, применяет
+#           schema.sql и seed.sql, печатает количество точек и завершается.
+#           Оба SQL-файла идемпотентны, поэтому повторный `docker compose up`
+#           безопасен: таблицы не пересоздаются, дубли не вставляются.
+# ============================================================================
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: wpm-db
+    environment:
+      POSTGRES_DB: wpm
+      POSTGRES_USER: wpm
+      POSTGRES_PASSWORD: wpm
+    ports:
+      - "5432:5432"
+    volumes:
+      - wpm_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wpm -d wpm"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  init-db:
+    image: postgres:16-alpine
+    container_name: wpm-init-db
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: wpm
+    volumes:
+      - ./schema.sql:/sql/schema.sql:ro
+      - ./seed.sql:/sql/seed.sql:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        echo "[init-db] Применяю schema.sql..."
+        psql -h db -U wpm -d wpm -v ON_ERROR_STOP=1 -f /sql/schema.sql
+        echo "[init-db] Применяю seed.sql..."
+        psql -h db -U wpm -d wpm -v ON_ERROR_STOP=1 -f /sql/seed.sql
+        echo "[init-db] Точек в базе: $$(psql -h db -U wpm -d wpm -tAc 'SELECT COUNT(*) FROM locations;')"
+        echo "[init-db] Готово."
+    restart: "no"
+
+volumes:
+  wpm_pgdata:
